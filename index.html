@@ -121,7 +121,7 @@ details.past summary{list-style:none;cursor:pointer;padding:12px 4px;color:var(-
 <div id="busy"><div>저장 중… 잠시만요</div></div>
 
 <script>
-const APP_VERSION='2026-11-07-v7'
+const APP_VERSION='2026-12-06-v8'
 const ALBA_URL='https://script.google.com/macros/s/AKfycbxGpa_Zyok-eV63Otf3C-WpVpiOt8gb4_W18g097IEL9iCUdlBrhMuNltU49u_Cuy5zNQ/exec'
 const STAFF_URL='https://script.google.com/macros/s/AKfycbxKmN_Uo5hIGPm8ITQhM80FxinEL6q1dFiHZAaGR-eRsBb9EDno4C8et31a4mvwzkU9/exec'
 const albaUrl=()=>localStorage.getItem('alba_script_url')||ALBA_URL
@@ -233,6 +233,10 @@ async function op(fn,msg,ani){
   }catch(e){ toast('⚠️ '+e.message); try{ useData(await fetchAlba()) }catch(_){} return false }
   finally{ $('#busy').classList.remove('show'); render() }
 }
+/* 💵 26-12-06 사장님 「지급 완료를 했는데 뒤늦게 해서인가 인건비 반영이 안 됨 · 지급하자마자 그때 자동으로 손익계산서에」
+   지급·지급 취소·전체 지급·지급한 달 근무 고침 뒤 → 손익 GAS {action:'laborSync', ym} (그 달 알바 인건비를 알바 시트에서 다시 계산 · 금액은 안 보냄)
+   ⚠️ 답장은 못 읽어도 됨 (no-cors) — 손익 GAS 가 잠금을 걸고 처리 · 안 돼도 새벽에 지난 두 달을 다시 셈 */
+function 인건비반영(ym){ try{ fetch(staffUrl(),{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'laborSync',ym})}).catch(()=>{}) }catch(e){} }
 /* 직원 (손익 GAS 직원명부) */
 let STAFF=null
 async function pullStaff(){ try{ const r=await fetch(staffUrl()+'?action=staffList&t='+Date.now()); const j=await r.json(); if(!j.ok) throw new Error(j.error||'직원 못 받음'); STAFF=(j.data&&j.data.staff)||[] }catch(e){ STAFF=STAFF||[]; toast('⚠️ 직원 목록 · '+e.message) } render() }
@@ -412,20 +416,20 @@ document.addEventListener('click',async e=>{
       days.forEach(ds=>{ if(k==='absent') D.exceptions.push({id:uid(),wid,date:ds,type:'absent',hours:0}); if(k==='time') D.exceptions.push({id:uid(),wid,date:ds,type:'time_override',startTime:st,endTime:en,hours:0}) })
       바뀜=확정다시_(D,wid,[...new Set(days.map(ds=>ds.slice(0,7)))]) }, `${days.length}일 ${k==='absent'?'결근':k==='time'?st+'~'+en+' 근무':'원래대로'}`)
     if(ok){ DSEL=new Set(); 근무표(wid,true); $('#sheet').scrollTop=sc
-      if(바뀜.length) toast('✓ 지급 금액도 고침 · '+바뀜.map(([ym,a,b])=>`${parseYM(ym).m}월 ${won(a)} → ${won(b)}`).join(' · ')) } return }
+      if(바뀜.length){ toast('✓ 지급 금액도 고침 · '+바뀜.map(([ym,a,b])=>`${parseYM(ym).m}월 ${won(a)} → ${won(b)}`).join(' · ')); 바뀜.forEach(([ym])=>인건비반영(ym)) } } return }
   if(d.pay){ const w=S.workers.find(x=>x.id===d.pay), ym=UI.month, r=calcPayroll(w,ym)
     if(!confirm(`${w.name} ${parseYM(ym).m}월 세후 ${won(r.net)}\n지급완료로 확정할까요?`)) return
-    await op(D=>{ D.payments=D.payments||[]; if(!D.payments.some(p=>p.wid===w.id&&p.ym===ym)) D.payments.push({id:uid(),wid:w.id,ym,paidAt:new Date().toISOString(),gross:Math.round(r.gross),net:Math.round(r.net),basePay:Math.round(r.basePay),juHyu:Math.round(r.totalJuHyu)}) }, `${w.name} 지급완료`, {kind:'pay',name:w.name,amount:Math.round(r.net)}); return }
+    if(await op(D=>{ D.payments=D.payments||[]; if(!D.payments.some(p=>p.wid===w.id&&p.ym===ym)) D.payments.push({id:uid(),wid:w.id,ym,paidAt:new Date().toISOString(),gross:Math.round(r.gross),net:Math.round(r.net),basePay:Math.round(r.basePay),juHyu:Math.round(r.totalJuHyu)}) }, `${w.name} 지급완료`, {kind:'pay',name:w.name,amount:Math.round(r.net)})) 인건비반영(ym); return }
   /* 💵 26-11-01 사장님: 「전체지급 버튼을 만들고 한 번에 다 지급 체크 (개별도 그대로)」 — 아직 지급 안 한 사람만 한 번에 */
   if(b.id==='payAll'){ const ym=UI.month, ws=S.workers.filter(w=>w.branchId===UI.branch&&employedInMonth(w,ym)&&!S.payments.some(p=>p.wid===w.id&&p.ym===ym))
     if(!ws.length){ toast('남은 사람이 없습니다'); return }
     const rs=ws.map(w=>({w,r:calcPayroll(w,ym)})), 합=rs.reduce((a,x)=>a+Math.round(x.r.net),0)
     if(!confirm(`${parseYM(ym).m}월 ${rs.length}명 전체 지급완료로 확정할까요?\n\n${rs.map(x=>`${x.w.name} ${won(x.r.net)}`).join('\n')}\n\n합계 세후 ${won(합)}`)) return
     await op(D=>{ D.payments=D.payments||[]; const at=new Date().toISOString(); rs.forEach(({w,r})=>{ if(!D.payments.some(p=>p.wid===w.id&&p.ym===ym)) D.payments.push({id:uid(),wid:w.id,ym,paidAt:at,gross:Math.round(r.gross),net:Math.round(r.net),basePay:Math.round(r.basePay),juHyu:Math.round(r.totalJuHyu)}) }) },
-      `${rs.length}명 전체 지급완료`, {kind:'pay',name:`${rs.length}명`,amount:합}); return }
+      `${rs.length}명 전체 지급완료`, {kind:'pay',name:`${rs.length}명`,amount:합}) && 인건비반영(ym); return }
   if(d.unpay){ const w=S.workers.find(x=>x.id===d.unpay), ym=UI.month; if(!confirm(`${w.name} ${parseYM(ym).m}월 지급완료를 취소할까요?`)) return
     const 옛=(S.payments||[]).find(p=>p.wid===w.id&&p.ym===ym)
-    await op(D=>{ D.payments=(D.payments||[]).filter(p=>!(p.wid===w.id&&p.ym===ym)) }, '지급 취소', {kind:'unpay',name:w.name,amount:옛?옛.net:calcPayroll(w,ym).net}); return }
+    if(await op(D=>{ D.payments=(D.payments||[]).filter(p=>!(p.wid===w.id&&p.ym===ym)) }, '지급 취소', {kind:'unpay',name:w.name,amount:옛?옛.net:calcPayroll(w,ym).net})) 인건비반영(ym); return }
   if(d.excl){ const on=d.on==='1', wid=d.excl; const ok=await op(D=>{ D.summaryExclude=(D.summaryExclude||[]).filter(x=>x!==wid); if(on) D.summaryExclude.push(wid) }, on?'신고에서 뺐습니다':'신고에 넣었습니다'); if(ok) 근무표(wid); return }
   if(b.id==='copyTax'){ const ym=UI.month, ex=new Set(S.summaryExclude), ws=S.workers.filter(w=>w.branchId===UI.branch&&employedInMonth(w,ym)&&!ex.has(w.id))
     if(!ws.length){ toast('복사할 사람이 없습니다'); return }
