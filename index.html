@@ -12,7 +12,7 @@
 <!--
   알바비 계산기 v2 (2026-10-27) — 사장님 「알바비 계산 어플은 정확도가 가장 중요함. 지점별로 딱딱 정리되는 게 가장 편함.
   하단 탭이 너무 많고 중복되어 있어서 별로야」 → 탭 3개 (💵 급여 · 👥 사람 · ⚙️ 설정)
-  ⚠️ 옛 화면은 옛화면.html 에 그대로 있음 (돌아갈 자리 · 지우지 않음)
+  ⚠️ 옛화면.html 은 26-12-26 닫음 (안내 화면 · 사장님)
   🔴 계산식(termFor · getHrsForDate · calcPayroll · calcTax)은 옛 화면과 같음 — 사장앱 owner/index.html 에도 같은 식이 있음 (고치면 둘 다)
   🔴 저장은 「최신을 받아 → 한 가지만 고쳐 → 보내고 → 다시 받아 확인」 (옛 화면은 폰에 있던 걸 통째로 보내 다른 폰 것을 덮을 수 있었음)
   데이터  알바 = 알바 GAS(AKfycbxGpa_) · 시트 「알바비데이터」 A1 한 칸 (사장앱 급여 탭과 같은 칸)
@@ -393,7 +393,6 @@ function 화면설정(){
   return `<div class="card"><b>데이터</b><p class="hint">알바 ${S.workers.length}명 (발산 포함 시트 전체) · 지급 기록 ${S.payments.length}개 · 바뀐 날 ${S.exceptions.length}개</p>
     <button class="big-btn sec" id="reload">시트에서 다시 받기</button><button class="big-btn sec" id="dl">백업 파일 받기 (JSON)</button></div>
     <div class="card"><b>서버 주소</b><p class="hint" style="word-break:break-all">알바: ${esc(albaUrl())}<br>직원: ${esc(staffUrl())}</p></div>
-    <div class="card"><b>옛 화면</b><p class="hint">예전 화면이 필요하면 → <a href="옛화면.html" style="color:var(--accent)">옛화면.html</a> (같은 데이터 · ⚠️ 옛 화면은 폰에 있던 걸 통째로 저장하니 되도록 쓰지 않기)</p></div>
     <p class="hint" style="text-align:center">${APP_VERSION}</p>`
 }
 
