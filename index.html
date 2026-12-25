@@ -121,11 +121,22 @@ details.past summary{list-style:none;cursor:pointer;padding:12px 4px;color:var(-
 <div id="busy"><div>저장 중… 잠시만요</div></div>
 
 <script>
-const APP_VERSION='2026-12-06-v8'
-const ALBA_URL='https://script.google.com/macros/s/AKfycbxGpa_Zyok-eV63Otf3C-WpVpiOt8gb4_W18g097IEL9iCUdlBrhMuNltU49u_Cuy5zNQ/exec'
-const STAFF_URL='https://script.google.com/macros/s/AKfycbxKmN_Uo5hIGPm8ITQhM80FxinEL6q1dFiHZAaGR-eRsBb9EDno4C8et31a4mvwzkU9/exec'
-const albaUrl=()=>localStorage.getItem('alba_script_url')||ALBA_URL
-const staffUrl=()=>localStorage.getItem('staff_api_url')||STAFF_URL
+const APP_VERSION='2026-12-26-v9'
+/* 🔐 26-12-26 알바 서버(누구나 열림) 대신 사장앱 서버에 로그인하고 읽고 씀 — 비밀번호는 여기 적지 않음 · 폰에는 로그인 표만 (60일) */
+const API='https://endearing-frangollo-dc109d.netlify.app/.netlify/functions/owner-api?a='
+const 표=()=>{ try{ return localStorage.getItem('alba_token')||'' }catch(e){ return '' } }
+async function api(a,body){
+  const r=await fetch(API+a+'&t='+Date.now(),{method:body?'POST':'GET',headers:{...(body?{'content-type':'application/json'}:{}),authorization:'Bearer '+표()},body:body?JSON.stringify(body):undefined})
+  const j=await r.json().catch(()=>({ok:false,error:'서버 답을 못 읽었습니다'}))
+  if(r.status===401){ 로그인창(); throw new Error('로그인이 필요합니다') }
+  if(!r.ok||j.ok===false) throw new Error(j.error||'서버 오류'); return j }
+function 로그인창(m){ let o=$('#login'); if(o&&!m) return   // 두 요청이 같이 거절돼도 적던 비밀번호가 안 지워지게
+  if(!o){ try{ localStorage.removeItem('alba_v3'); localStorage.removeItem('alba_token') }catch(e){} useData({}); try{ localStorage.removeItem('alba_v3') }catch(e){} STAFF=null; render()   // 로그인 전에는 폰에 남은 급여 사본도 안 보이게
+    o=document.createElement('form'); o.id='login'; o.style.cssText='position:fixed;inset:0;z-index:999;background:var(--paper);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:24px;max-width:420px;margin:auto'; document.body.appendChild(o)
+    o.addEventListener('submit',async e=>{ e.preventDefault(); const i=$('#pw'), b=$('#pwGo'); b.disabled=true
+      try{ const r=await fetch(API+'login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:'baekseok',pw:i.value})}); const j=await r.json(); if(!r.ok||!j.token) throw new Error(j.error||'로그인하지 못했습니다')
+        localStorage.setItem('alba_token',j.token); o.remove(); pull(); pullStaff() }catch(x){ 로그인창(x.message) } }) }
+  o.innerHTML=`<h2 style="margin:0;font-size:22px">알바계산기</h2><p style="margin:0;font-size:16px;line-height:1.5">백석 사장앱 비밀번호를 한 번 넣어 주세요.<br>두 달 동안 다시 묻지 않습니다.</p><input id="pw" type="password" autocomplete="current-password" aria-label="비밀번호" style="font-size:18px;padding:14px;border:1px solid #bbb;border-radius:12px"><p role="alert" style="margin:0;color:#b42318;font-size:15px">${esc(m||'')}</p><button id="pwGo" class="big-btn">열기</button>`; $('#pw').focus() }
 /* 🏚 발산점 폐업 (26-10-27 사장님 「시트에 데이터가 있다면 어플에서는 지워줘. 추후 문제가 생길 시 시트 데이터를 기반으로」)
    → 앱에서만 안 보임 · 시트의 발산 기록은 그대로 */
 const HIDDEN_BRANCHES=['발산점']
@@ -199,7 +210,8 @@ function 확정다시_(D,wid,yms){ const 옛=S.exceptions, 바뀜=[]; S.exceptio
 function payOf(w,ym){ const r=calcPayroll(w,ym), p=S.payments.find(x=>x.wid===w.id&&x.ym===ym); return p?{...r,gross:+p.gross||0,net:+p.net||0,basePay:+p.basePay||0,totalJuHyu:+p.juHyu||0,paid:p}:r }
 
 /* ══════════ 저장 — 최신을 받아 한 가지만 고쳐 보냄 ══════════ */
-async function fetchAlba(){ const r=await fetch(albaUrl()+'?t='+Date.now()); const j=await r.json(); if(!j.ok||!j.data||!Array.isArray(j.data.workers)) throw new Error('알바 데이터를 못 받았습니다'); return j.data }
+let REV=''
+async function fetchAlba(){ const j=await api('albaall'); if(!j.data||!Array.isArray(j.data.workers)) throw new Error('알바 데이터를 못 받았습니다'); REV=j.rev; return j.data }
 function useData(d){ S.branches=d.branches||[]; S.workers=d.workers||[]; S.exceptions=d.exceptions||[]; S.payments=d.payments||[]; S.summaryExclude=d.summaryExclude||[]; try{ localStorage.setItem('alba_v3',JSON.stringify(d)) }catch(e){} }
 let 받음=false
 async function pull(){ try{ useData(await fetchAlba()); 받음=true; $('#sync').textContent='✓ 최신' }catch(e){ $('#sync').textContent='⚠️ 못 받음 · '+e.message } render() }
@@ -217,18 +229,10 @@ async function op(fn,msg,ani){
     const d=await fetchAlba(), before={w:d.workers.length,p:(d.payments||[]).length}
     fn(d)
     if(d.workers.length<before.w) throw new Error('알바 수가 줄었습니다 — 저장하지 않았습니다')
-    const body=JSON.stringify({branches:d.branches,workers:d.workers,exceptions:d.exceptions||[],payments:d.payments||[],summaryExclude:d.summaryExclude||[]})
-    if(body.length>49000) throw new Error('데이터가 시트 한 칸 한도에 가까워 저장하지 않았습니다')
-    let 보냄=true
-    await fetch(albaUrl(),{method:'POST',headers:{'Content-Type':'text/plain'},body}).catch(()=>{ 보냄=false })   // 답장은 못 읽을 수 있음 (CORS)
-    if(!보냄) throw new Error('인터넷이 끊겨 못 보냈습니다')
-    /* ⚡ 26-11-07 사장님 「알바계산기 지급이 느려」 — 전에는 보낸 뒤 1.2·2.5·4초 기다리며 다시 받아 맞춰 봐야 닫힘 (최대 8초+)
-       → 보내기가 끝나면(GAS 는 답을 넘기기 전에 이미 저장을 끝냄) 바로 닫고 화면은 보낸 내용으로 · 확인은 뒤에서 조용히
-       ⚠️ 뒤 확인이 두 번 다 안 맞으면 「⚠️ 저장이 확인되지 않았습니다」 + 서버 것으로 다시 그림 (거짓 성공을 그냥 두지 않음) */
-    useData(d); toast('✓ '+msg)
-    ;(async()=>{ const 같나=n=>JSON.stringify(n.workers)===JSON.stringify(d.workers)&&JSON.stringify(n.exceptions||[])===JSON.stringify(d.exceptions||[])&&JSON.stringify(n.payments||[])===JSON.stringify(d.payments||[])&&JSON.stringify(n.summaryExclude||[])===JSON.stringify(d.summaryExclude||[])
-      for(const w of [300,3000]){ await new Promise(r=>setTimeout(r,w)); try{ const n=await fetchAlba(); if(같나(n)){ useData(n); return } }catch(e){} }
-      toast('⚠️ 저장이 확인되지 않았습니다 — 다시 확인해 주세요'); try{ useData(await fetchAlba()) }catch(_){} render() })()
+    /* 🔐 26-12-26 서버가 저장을 끝내고 저장된 것을 돌려줌 → 뒤에서 다시 맞춰 볼 필요 없음
+       그사이 다른 폰이 고쳤으면 서버가 거절 → 아무것도 안 덮고 최신을 다시 받음 (전에는 한쪽이 조용히 사라짐) */
+    const j=await api('albaall',{rev:REV,data:{branches:d.branches||[],workers:d.workers,exceptions:d.exceptions||[],payments:d.payments||[],summaryExclude:d.summaryExclude||[]}})
+    REV=j.rev; useData(j.data); toast('✓ '+msg)
     return true
   }catch(e){ toast('⚠️ '+e.message); try{ useData(await fetchAlba()) }catch(_){} return false }
   finally{ $('#busy').classList.remove('show'); render() }
@@ -236,11 +240,11 @@ async function op(fn,msg,ani){
 /* 💵 26-12-06 사장님 「지급 완료를 했는데 뒤늦게 해서인가 인건비 반영이 안 됨 · 지급하자마자 그때 자동으로 손익계산서에」
    지급·지급 취소·전체 지급·지급한 달 근무 고침 뒤 → 손익 GAS {action:'laborSync', ym} (그 달 알바 인건비를 알바 시트에서 다시 계산 · 금액은 안 보냄)
    ⚠️ 답장은 못 읽어도 됨 (no-cors) — 손익 GAS 가 잠금을 걸고 처리 · 안 돼도 새벽에 지난 두 달을 다시 셈 */
-function 인건비반영(ym){ try{ fetch(staffUrl(),{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'laborSync',ym})}).catch(()=>{}) }catch(e){} }
+function 인건비반영(ym){ api('staff',{action:'laborSync',ym}).catch(()=>{}) }
 /* 직원 (손익 GAS 직원명부) */
 let STAFF=null
-async function pullStaff(){ try{ const r=await fetch(staffUrl()+'?action=staffList&t='+Date.now()); const j=await r.json(); if(!j.ok) throw new Error(j.error||'직원 못 받음'); STAFF=(j.data&&j.data.staff)||[] }catch(e){ STAFF=STAFF||[]; toast('⚠️ 직원 목록 · '+e.message) } render() }
-async function staffSave(staff){ $('#busy').innerHTML=로딩판(); $('#busy').classList.add('show'); try{ const r=await fetch(staffUrl(),{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'staffSave',staff})}); const j=await r.json().catch(()=>({ok:true})); if(j.ok===false) throw new Error(j.error||'저장 실패'); return true }catch(e){ toast('⚠️ '+e.message); return false }finally{ $('#busy').classList.remove('show') } }
+async function pullStaff(){ try{ const j=await api('staff',{action:'staffList'}); STAFF=(j.data&&j.data.staff)||[] }catch(e){ STAFF=STAFF||[]; toast('⚠️ 직원 목록 · '+e.message) } render() }
+async function staffSave(staff){ $('#busy').innerHTML=로딩판(); $('#busy').classList.add('show'); try{ const j=await api('staff',{action:'staffSave',staff}); if(j.ok===false) throw new Error(j.error||'저장 실패'); return true }catch(e){ toast('⚠️ '+e.message); return false }finally{ $('#busy').classList.remove('show') } }
 const ym2=v=>{ const m=String(v||'').match(/(\d{4})\D+(\d{1,2})/); return m?`${m[1]}-${m[2].padStart(2,'0')}`:'' }
 function staffActive(ym){ return (STAFF||[]).filter(s=>{ const st=ym2(s['시작연월']), en=ym2(s['종료연월']); if(st&&ym<st) return false; if(en&&ym>en) return false; return true }) }
 
@@ -392,7 +396,6 @@ const 금액=id=>Number(($(id)||{value:''}).value.replace(/[^0-9]/g,''))||0
 function 화면설정(){
   return `<div class="card"><b>데이터</b><p class="hint">알바 ${S.workers.length}명 (발산 포함 시트 전체) · 지급 기록 ${S.payments.length}개 · 바뀐 날 ${S.exceptions.length}개</p>
     <button class="big-btn sec" id="reload">시트에서 다시 받기</button><button class="big-btn sec" id="dl">백업 파일 받기 (JSON)</button></div>
-    <div class="card"><b>서버 주소</b><p class="hint" style="word-break:break-all">알바: ${esc(albaUrl())}<br>직원: ${esc(staffUrl())}</p></div>
     <p class="hint" style="text-align:center">${APP_VERSION}</p>`
 }
 
