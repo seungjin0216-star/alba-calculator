@@ -121,7 +121,7 @@ details.past summary{list-style:none;cursor:pointer;padding:12px 4px;color:var(-
 <div id="busy"><div>저장 중… 잠시만요</div></div>
 
 <script>
-const APP_VERSION='2026-12-26-v9'
+const APP_VERSION='2026-12-26-v10'
 /* 🔐 26-12-26 알바 서버(누구나 열림) 대신 사장앱 서버에 로그인하고 읽고 씀 — 비밀번호는 여기 적지 않음 · 폰에는 로그인 표만 (60일) */
 const API='https://endearing-frangollo-dc109d.netlify.app/.netlify/functions/owner-api?a='
 const 표=()=>{ try{ return localStorage.getItem('alba_token')||'' }catch(e){ return '' } }
@@ -336,6 +336,7 @@ function 화면사람(){
   const 직원줄=s=>`<button class="row" data-es="${esc(s['id'])}"><span class="main"><b>${esc(s['이름'])}</b><span class="sub">${ym2(s['시작연월'])||'예전'}부터${ym2(s['종료연월'])?' · '+ym2(s['종료연월'])+'까지':''}${보험곳(s)}${Number(s['신고보수'])?' · 신고 '+won(Number(s['신고보수'])):''}</span></span><span class="num" style="font-weight:700">${s['구분']==='4대보험만'?'신고 '+won(Number(s['신고보수'])||Number(s['월급'])||0):won(Number(s['월급'])||0)}</span></button>`
   return `<h2>알바 <small>${지금.length}명</small></h2><div class="list">${지금.map(알바줄).join('')||'<div class="empty">없음</div>'}</div>
     <button class="big-btn sec" data-ew="new">+ 알바 추가</button>
+    <button class="big-btn sec" id="raiseAll">📈 시급 한꺼번에 올리기</button>
     <h2>직원 <small>${STAFF==null?'불러오는 중…':직원지금.length+'명 · 월급 = 세전'}</small></h2><div class="list">${직원지금.map(직원줄).join('')||'<div class="empty">없음</div>'}</div>
     <button class="big-btn sec" data-es="new">+ 직원 추가</button>
     <h2>🧾 4대보험만 내는 인원 <small>${보험만지금.length}명 · 급여 계상 없음</small></h2><div class="list">${보험만지금.map(직원줄).join('')||'<div class="empty">없음</div>'}</div>
@@ -392,6 +393,36 @@ function 직원창(id,kind){
 const 기존칸=s=>({구분:s['구분']||'',['4대보험지점']:s['4대보험지점']||'',신고보수:Number(s['신고보수'])||''})
 const 금액=id=>Number(($(id)||{value:''}).value.replace(/[^0-9]/g,''))||0
 
+/* 📈 26-12-26 사장님 「12월 전체인원들의 급여가 조금씩 오른다면」 → 날짜·올릴 금액 한 번 → 사람마다 전→후 보고 저장
+   그 전 날은 한 원도 안 바뀜 · 그 뒤에 이미 잡힌 조건도 같이 올림 (안 그러면 그날부터 옛 시급으로 되돌아감)
+   지급한 달의 확정 금액은 안 바꿈 (낱개 시급 수정과 같은 규칙) · 직원 월급은 따로 */
+let RA=null
+function 올린조건(w,from,amt){ const ts=termsOf(w), now=termOn(w,from), out=ts.filter(t=>fromKey(t)<from).map(t=>({...t}))
+  if(!out.length) out.push({...ts[0],from:''})   // 맨 앞 조건이 from 뒤면 앞날은 그 조건으로 셌음 → 그대로 남김
+  out.push({...now,from,hourlyWage:(Number(now.hourlyWage)||0)+amt})
+  ts.filter(t=>fromKey(t)>from).forEach(t=>out.push({...t,hourlyWage:(Number(t.hourlyWage)||0)+amt}))
+  return out }
+function 올릴사람(from){ return S.workers.filter(w=>지점들().some(b=>b.id===w.branchId)&&!(w.resignDate&&(String(w.resignDate).length===7?w.resignDate+'-31':w.resignDate)<from)) }
+/* 그날부터 이미 오른 사람 = 두 번 올리기 막음 → 처음엔 빼 둠 */
+function 이미오름(w,from){ const ts=termsOf(w), i=ts.findIndex(t=>fromKey(t)===from); return i>0&&(Number(ts[i].hourlyWage)||0)>(Number(ts[i-1].hourlyWage)||0) }
+function 올리기고름(){ RA.off=new Set(RA.from?올릴사람(RA.from).filter(w=>이미오름(w,RA.from)).map(w=>w.id):[]) }
+function 한꺼번에창(){ RA={from:fmtMonth(new Date())+'-01',amt:0,off:new Set()}; 올리기고름()
+  openSheet(`<h3>📈 시급 한꺼번에 올리기</h3>
+    <div class="fld"><label>며칠부터 (그 전 날은 그대로)</label><input class="in" type="date" id="rFrom" value="${RA.from}"></div>
+    <div class="fld"><label>시급을 얼마씩 올릴까요 (1시간에)</label><input class="in num" id="rAmt" inputmode="numeric" placeholder="예: 500"></div>
+    <div id="rList"></div>
+    <button class="big-btn" id="rSave">올리기</button>
+    <p class="hint">직원 월급은 바뀌지 않습니다 · 직원은 이름을 눌러 따로 바꿔 주세요</p>
+    <button class="big-btn sec" data-close="1" style="background:var(--soft);color:var(--ink)">닫기</button>`); 그리기올리기() }
+function 그리기올리기(){ const {from,amt,off}=RA, box=$('#rList'); if(!box) return
+  if(!from){ box.innerHTML='<p class="hint">날짜를 골라 주세요</p>'; $('#rSave').textContent='올리기'; return }
+  const ws=올릴사람(from), n=ws.filter(w=>!off.has(w.id)).length
+  box.innerHTML=(from.slice(0,7)<fmtMonth(new Date())?`<p class="hint" style="color:var(--up)">⚠️ 지난달 급여부터 바뀝니다</p>`:'')+지점들().map(b=>{ const g=ws.filter(w=>w.branchId===b.id); if(!g.length) return ''
+    return `<h2>${esc(b.name)} <small>누르면 빼거나 넣기</small></h2><div class="list">${g.map(w=>{ const on=!off.has(w.id), old=wageOn(w,from), 뒤=termsOf(w).filter(t=>fromKey(t)>from), 지급=S.payments.filter(p=>p.wid===w.id&&p.ym>=from.slice(0,7)).map(p=>parseYM(p.ym).m+'월')
+      const 글=[이미오름(w,from)?'이미 이날부터 오른 사람':'', on&&amt?뒤.map(t=>`${esc(t.from)}부터 ${won(t.hourlyWage)} → ${won((Number(t.hourlyWage)||0)+amt)}`).join(' · '):'', 지급.length?`${지급.join('·')} 지급 끝남 — 그 금액은 안 바뀜`:''].filter(Boolean).join(' · ')
+      return `<button class="row" data-rw="${esc(w.id)}" aria-pressed="${on}" style="${on?'':'opacity:.5'}"><span class="main"><b>${on?'✅':'⬜'} ${esc(w.name)}</b>${글?`<span class="sub">${글}</span>`:''}</span><span class="num" style="font-weight:700">${won(old)}${on&&amt?' → '+won(old+amt):''}</span></button>` }).join('')}</div>` }).join('')
+  $('#rSave').textContent=amt?`${n}명 ${won(amt)}씩 올리기`:'올리기' }
+
 /* ── ⚙️ 설정 ── */
 function 화면설정(){
   return `<div class="card"><b>데이터</b><p class="hint">알바 ${S.workers.length}명 (발산 포함 시트 전체) · 지급 기록 ${S.payments.length}개 · 바뀐 날 ${S.exceptions.length}개</p>
@@ -399,6 +430,7 @@ function 화면설정(){
     <p class="hint" style="text-align:center">${APP_VERSION}</p>`
 }
 
+document.addEventListener('input',e=>{ if(e.target.id==='rAmt'){ const v=e.target.value.replace(/[^0-9]/g,''); RA.amt=Number(v)||0; e.target.value=v?RA.amt.toLocaleString():''; 그리기올리기() } if(e.target.id==='rFrom'){ RA.from=e.target.value; 올리기고름(); 그리기올리기() } })
 /* ══════════ 누르기 ══════════ */
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button,[data-close]'); if(!b) return
@@ -437,6 +469,14 @@ document.addEventListener('click',async e=>{
     if(!ws.length){ toast('복사할 사람이 없습니다'); return }
     const txt=[`${지점이름()} ${parseYM(ym).m}월 세후급여`].concat(ws.map(w=>`${w.name} ${won(payOf(w,ym).net)}`)).join('\n')
     try{ await navigator.clipboard.writeText(txt); toast('📋 복사했습니다') }catch(_){ const t=document.createElement('textarea'); t.value=txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); toast('📋 복사했습니다') } return }
+  if(b.id==='raiseAll'){ if(!받음){ toast('아직 최신 데이터를 못 받았습니다 — 잠시 뒤에'); return } 한꺼번에창(); return }
+  if(d.rw){ RA.off.has(d.rw)?RA.off.delete(d.rw):RA.off.add(d.rw); 그리기올리기(); return }
+  if(b.id==='rSave'){ const {from,amt,off}=RA; if(!from){ toast('날짜를 골라 주세요'); return } if(!amt){ toast('올릴 금액을 넣어 주세요'); return }
+    if(amt>5000){ toast('올릴 금액이 너무 큽니다 — 새 시급이 아니라 올릴 금액만 넣어 주세요'); return }
+    const ws=올릴사람(from).filter(w=>!off.has(w.id)), 전=new Map(ws.map(w=>[w.id,JSON.stringify(termsOf(w))])); if(!ws.length){ toast('고른 사람이 없습니다'); return }
+    if(!confirm(`${from}부터 ${ws.length}명 시급을 ${won(amt)}씩 올릴까요?\n\n${ws.map(w=>`${w.name} ${won(wageOn(w,from))} → ${won(wageOn(w,from)+amt)}`).join('\n')}\n\n그 전 날은 그대로입니다`)) return
+    const ok=await op(D=>{ ws.forEach(({id})=>{ const w=D.workers.find(x=>x.id===id); if(!w||JSON.stringify(termsOf(w))!==전.get(id)) throw new Error('그사이 시급이 바뀌었습니다 — 저장하지 않았습니다. 다시 확인해 주세요'); w.terms=올린조건(w,from,amt) }) }, `${ws.length}명 · ${from}부터 ${won(amt)}씩 올림`)
+    if(ok) closeSheet(); else 그리기올리기(); return }
   if(d.ew){ 알바창(d.ew); return }
   if(d.wd!=null){ 알바창읽기(); const k=d.wd; if(EW.days[k]) delete EW.days[k]; else { const f=Object.values(EW.days)[0]; EW.days[k]=f?{...f}:{start:'18:00',end:'23:00'} } 그리기알바창(EW.id?S.workers.find(x=>x.id===EW.id):null); return }
   if(b.id==='aSave'){ 알바창읽기(); const wage=Number(EW.wage)||0; if(!wage){ toast('시급을 넣어 주세요'); return } const term={from:'',hourlyWage:wage,fixed:true,days:EW.days}   // 26-10-27 고정/비고정 없앰 — 요일이 없으면 다이어리로만
